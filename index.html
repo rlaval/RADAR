@@ -46,7 +46,6 @@ input[type=range]{width:100%;accent-color:#4fb3ff}
 #opts{background:#0e1728}
 .leaflet-control-attribution{font-size:9px}
 @media(max-width:600px){
- .leaflet-control-zoom{display:none}
  #opts{left:10px;right:10px;width:auto;top:auto;bottom:calc(10px + env(safe-area-inset-bottom));z-index:1002;max-height:70%}
  #bar{padding:10px 12px;bottom:calc(30px + env(safe-area-inset-bottom))}
  .legend{font-size:9px}
@@ -72,11 +71,27 @@ input[type=range]{width:100%;accent-color:#4fb3ff}
 .bolt{font-size:19px;line-height:20px;text-align:center;filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)}
 .leaflet-control-attribution{font-size:8px}
 @media(max-width:600px){#bar{right:8px;max-width:none;padding:7px 10px 6px;bottom:calc(16px + env(safe-area-inset-bottom))}}
+/* mobile : un doigt = la page, deux doigts = la carte */
+#map.touch{touch-action:pan-x pan-y}
+#hint{position:fixed;z-index:1003;left:50%;top:42%;transform:translate(-50%,-50%);max-width:80%;padding:14px 20px;border-radius:16px;background:rgba(14,23,40,.94);color:#fff;font-size:15px;font-weight:600;text-align:center;line-height:1.35;opacity:0;pointer-events:none;transition:opacity .25s}
+#hint.show{opacity:1}
+#hint small{display:block;margin-top:4px;font-size:12px;font-weight:400;color:#9fb2d1}
+#lock{position:fixed;z-index:1001;top:calc(10px + env(safe-area-inset-top));right:62px;width:44px;height:44px;border-radius:50%;padding:0;font-size:20px;background:rgba(14,23,40,.9)}
+.leaflet-top.leaflet-left{margin-top:calc(52px + env(safe-area-inset-top))}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.btns button{flex:1 1 auto;min-height:44px}
+@media(max-width:600px){
+ #top{max-width:calc(100% - 128px)}
+ #gear{width:44px;height:44px}
+ .leaflet-tooltip{font-size:11px;padding:2px 5px}
+}
 </style>
 </head>
 <body>
 <div id="map" aria-label="Radar des précipitations en Aveyron"></div>
+<div id="hint" role="status" aria-live="polite">Utilisez deux doigts pour déplacer la carte</div>
 <div class="panel" id="top"><b>Radar Aveyron</b><span id="status" role="status">Chargement…</span><span id="zap" hidden></span></div>
+<button id="lock" aria-label="Verrouiller ou déverrouiller la carte" hidden>🔒</button>
 <button id="gear" aria-label="Options" aria-expanded="false">⚙️</button>
 <div class="panel" id="opts" hidden>
   <label><input type="checkbox" id="bolts" checked> ⚡ Impacts de foudre</label>
@@ -95,7 +110,7 @@ input[type=range]{width:100%;accent-color:#4fb3ff}
   </select></label>
   <label class="col">Opacité du radar<input type="range" id="opacity" min="20" max="100" value="90"></label>
   <label class="col">Vitesse de l'animation<select id="speed"><option value="900">Lente</option><option value="550" selected>Normale</option><option value="280">Rapide</option></select></label>
-  <button id="locate">📍 Me localiser</button> <button id="full">⛶ Plein écran</button> <button id="close">Fermer</button>
+  <div class="btns"><button id="locate">📍 Me localiser</button><button id="center">🎯 Aveyron</button><button id="full">⛶ Plein écran</button><button id="close">Fermer</button></div>
 </div>
 <div class="panel" id="bar">
   <div class="row">
@@ -130,10 +145,71 @@ for (const [id, title, col] of [["rain","💧",1],["snowLegend","❄️",2]]) {
     `<div class="c"><i style="background:rgb(${c[col]})"></i>${c[0].toLocaleString("fr-FR")}</div>`).join("") + `<span class="u">mm/h</span>`;
 }
 
-const map = L.map("map", {minZoom: 6, maxZoom: 13, zoomSnap: .5, fadeAnimation: false}).setView([44.31, 2.65], 8.5);
-// le département entier reste visible au-dessus de la barre
-const fit = () => map.fitBounds([[43.69, 1.84], [44.94, 3.45]],
-  {paddingTopLeft: [8, 56], paddingBottomRight: [8, $("bar").offsetHeight + 28]});
+const touch = matchMedia("(pointer:coarse)").matches;
+const AVEYRON = [[43.69, 1.84], [44.94, 3.45]];
+const map = L.map("map", {minZoom: 6, maxZoom: 13, zoomSnap: .5, fadeAnimation: false,
+  tap: false,
+  maxBounds: [[41.5, -1.5], [46.5, 6.5]], maxBoundsViscosity: .7}).setView([44.31, 2.65], 8.5);
+// le département entier reste visible entre le bandeau du haut et la barre du bas
+let userMoved = false;
+const fit = () => map.fitBounds(AVEYRON, {animate: false,
+  paddingTopLeft: [8, $("top").getBoundingClientRect().bottom + 8],
+  paddingBottomRight: [8, $("bar").offsetHeight + 28]});
+const recenter = () => { map.invalidateSize(false); fit(); };
+
+// Mobile : un doigt laisse défiler la page (et affiche un conseil), deux doigts déplacent et zooment la carte
+const hint = $("hint");
+let hintTimer = 0, g = null;
+const MSG_LOCKED = 'Utilisez deux doigts pour déplacer la carte<small>ou appuyez sur 🔒 pour la déverrouiller</small>';
+const showHint = html => { hint.innerHTML = html; hint.classList.add("show"); clearTimeout(hintTimer); hintTimer = setTimeout(() => hint.classList.remove("show"), 2200); };
+// Verrou : actif par défaut seulement si la page est intégrée dans un autre site (iframe), où un doigt doit pouvoir faire défiler le site.
+// Sur la page seule, un doigt déplace directement la carte. Le bouton 🔒/🔓 permet de changer à tout moment.
+const embedded = (() => { try { return self !== top; } catch (e) { return true; } })();
+let locked = touch && embedded;
+if (touch) {
+  const el = map.getContainer();
+  const two = e => {
+    const r = el.getBoundingClientRect(), a = e.touches[0], b = e.touches[1];
+    return {x: (a.clientX + b.clientX) / 2 - r.left, y: (a.clientY + b.clientY) / 2 - r.top,
+            d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1};
+  };
+  el.addEventListener("touchstart", e => {
+    if (!locked) return;
+    if (e.touches.length === 1) { if ($("opts").hidden) showHint(MSG_LOCKED); }
+    else if (e.touches.length === 2) {
+      const p = two(e);
+      hint.classList.remove("show");
+      g = {d: p.d, zoom: map.getZoom(), ll: map.containerPointToLatLng([p.x, p.y])};
+    }
+  }, {passive: true});
+  el.addEventListener("touchmove", e => {
+    if (!locked || !g || e.touches.length !== 2) return;
+    e.preventDefault();
+    const p = two(e), size = map.getSize();
+    let z = g.zoom + Math.log2(p.d / g.d);
+    z = Math.round(Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), z)) * 2) / 2;
+    const c = map.project(g.ll, z).subtract([p.x - size.x / 2, p.y - size.y / 2]);
+    map.setView(map.unproject(c, z), z, {animate: false});
+    userMoved = true;
+  }, {passive: false});
+  el.addEventListener("touchend", e => { if (e.touches.length < 2) g = null; });
+  el.addEventListener("touchcancel", () => { g = null; });
+}
+function applyLock() {
+  map.getContainer().classList.toggle("touch", touch && locked);
+  if (locked) { map.dragging.disable(); map.touchZoom.disable(); }
+  else { map.dragging.enable(); map.touchZoom.enable(); hint.classList.remove("show"); g = null; }
+  $("lock").textContent = locked ? "🔒" : "🔓";
+  $("lock").title = locked ? "Carte verrouillée (deux doigts)" : "Carte libre (un doigt)";
+}
+$("lock").hidden = !touch;
+$("lock").onclick = () => {
+  locked = !locked; applyLock();
+  showHint(locked ? "🔒 Carte verrouillée<small>utilisez deux doigts pour la déplacer</small>" : "🔓 Carte déverrouillée<small>un doigt suffit pour la déplacer</small>");
+};
+if (touch) applyLock();
+map.on("dragstart", () => { userMoved = true; });
+map.getContainer().addEventListener("wheel", () => { userMoved = true; }, {passive: true});
 
 // zIndex 0 : les fonds restent toujours sous le radar (zIndex 1), même après un changement de fond
 const tiles = (url, attribution, maxNativeZoom = 19) =>
@@ -464,13 +540,18 @@ $("base").onchange = () => {
   base.remove();
   base = BASES[$("base").value].addTo(map);
 };
-$("locate").onclick = () => map.locate({setView: true, maxZoom: 11});
+$("locate").onclick = () => { userMoved = true; map.locate({setView: true, maxZoom: 11}); };
+$("center").onclick = () => { userMoved = false; recenter(); panel(false); };
 let me = null;
 map.on("locationfound", e => { if (me) me.remove(); me = L.circleMarker(e.latlng, {radius: 7}).addTo(map); });
 map.on("locationerror", () => $("status").textContent = "Position indisponible");
 $("full").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
 
-fit();
+recenter();
+addEventListener("load", () => { if (!userMoved) recenter(); });
+document.fonts && document.fonts.ready.then(() => { if (!userMoved) recenter(); });
+let rt = 0;
+addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => { if (!userMoved) recenter(); }, 200); });
 refresh().then(loadStrikes);
 setInterval(() => refresh().then(loadStrikes), 2 * 60000);
 })();
