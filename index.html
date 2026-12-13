@@ -11,7 +11,6 @@
 html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none}
 body{font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;color:#eef3fb;background:#0b1220;user-select:none;-webkit-user-select:none}
 #map{position:fixed;inset:0;background:#f2f3f5}
-.radar{will-change:opacity}
 .panel{position:fixed;z-index:1000;background:rgba(14,23,40,.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(140,170,220,.22);box-shadow:0 10px 32px #0006}
 #top{top:calc(10px + env(safe-area-inset-top));left:10px;border-radius:99px;padding:8px 16px;font-size:12px}
 #top b{display:block;font-size:14px}
@@ -140,9 +139,19 @@ const fit = () => map.fitBounds([[43.69, 1.84], [44.94, 3.45]],
 const tiles = (url, attribution, maxNativeZoom = 19) =>
   L.tileLayer(url, {attribution, maxNativeZoom, maxZoom: 13, zIndex: 0});
 const osm = tiles("https://tile.openstreetmap.org/{z}/{x}/{y}.png", "© OpenStreetMap");
-const carto = (style, pane) => L.tileLayer(
-  `https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`,
-  {attribution: "© OpenStreetMap © CARTO", subdomains: "abcd", maxZoom: 13, maxNativeZoom: 20, zIndex: 0, pane});
+// Clé CARTO optionnelle (gratuite : carto.com/basemaps/apikey). Collez-la ici pour utiliser CARTO.
+// Sans clé, les fonds gris/sombre utilisent Esri (aucune clé nécessaire).
+const CARTO_KEY = "";
+const carto = (style, pane = "tilePane") => L.tileLayer(
+  `https://basemaps.cartocdn.com/rastertiles/${style}/{z}/{x}/{y}{r}.png?key=${CARTO_KEY}`,
+  {attribution: "© OpenStreetMap © CARTO", maxZoom: 13, maxNativeZoom: 20, zIndex: 0, pane});
+const esri = (name, pane = "tilePane") => L.tileLayer(
+  `https://server.arcgisonline.com/ArcGIS/rest/services/${name}/MapServer/tile/{z}/{y}/{x}`,
+  {attribution: "Fond © Esri", maxZoom: 13, maxNativeZoom: 16, zIndex: 0, pane});
+const grey = (light) => CARTO_KEY
+  ? [carto(light ? "light_nolabels" : "dark_nolabels"), carto(light ? "light_only_labels" : "dark_only_labels", "labels")]
+  : [esri(light ? "Canvas/World_Light_Gray_Base" : "Canvas/World_Dark_Gray_Base"),
+     esri(light ? "Canvas/World_Light_Gray_Reference" : "Canvas/World_Dark_Gray_Reference", "labels")];
 
 map.createPane("lines").style.zIndex = 450;
 map.createPane("depts").style.zIndex = 455;
@@ -151,8 +160,8 @@ map.createPane("labels").style.zIndex = 630;
 map.getPane("labels").style.pointerEvents = "none";
 
 const BASES = {
-  gris: L.layerGroup([carto("light_nolabels"), carto("light_only_labels", "labels")]),
-  dark: L.layerGroup([carto("dark_nolabels"), carto("dark_only_labels", "labels")]),
+  gris: L.layerGroup(grey(true)),
+  dark: L.layerGroup(grey(false)),
   white: L.layerGroup(),
   osm,
   sat: tiles("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "Imagerie © Esri"),
@@ -189,54 +198,75 @@ function labels() {
 map.on("zoomend", labels);
 labels();
 
+// Tuiles brutes en niveaux de gris : 64 Ko chacune au lieu de 262 Ko (ImageData complète)
 const cache = new Map();
-function load(url) {
-  if (!cache.has(url)) {
-    const p = fetchTile(url).catch(() => new Promise(r => setTimeout(r, 1500)).then(() => fetchTile(url)));
-    p.catch(() => cache.delete(url));
-    cache.set(url, p);
-    if (cache.size > 700) cache.delete(cache.keys().next().value);
-  }
-  return cache.get(url);
-}
-function fetchTile(url) {
+const scratch = document.createElement("canvas");
+scratch.width = scratch.height = 256;
+const sctx = scratch.getContext("2d", {willReadFrequently: true});
+function decode(url) {
   return new Promise((resolve, reject) => {
     const img = new Image(); img.crossOrigin = "anonymous";
     img.onload = () => {
-      const c = document.createElement("canvas"); c.width = c.height = 256;
-      const ctx = c.getContext("2d", {willReadFrequently: true});
-      ctx.drawImage(img, 0, 0, 256, 256);
-      resolve(ctx.getImageData(0, 0, 256, 256));
+      sctx.clearRect(0, 0, 256, 256);
+      sctx.drawImage(img, 0, 0, 256, 256);
+      resolve(sctx.getImageData(0, 0, 256, 256));
     };
     img.onerror = reject;
     img.src = url;
   });
 }
+const withRetry = url => decode(url).catch(() => new Promise(r => setTimeout(r, 1500)).then(() => decode(url)));
+function gray(url) {
+  if (!cache.has(url)) {
+    const p = withRetry(url).then(d => {
+      const g = new Uint8Array(65536), s = d.data;
+      for (let i = 0, j = 0; j < 65536; i += 4, j++) g[j] = s[i + 3] ? s[i] : 0;
+      return g;
+    });
+    p.catch(() => cache.delete(url));
+    cache.set(url, p);
+    if (cache.size > 400) cache.delete(cache.keys().next().value);
+  }
+  return cache.get(url);
+}
+
+// Couleurs pré-calculées (ABGR little-endian, alpha 235) : une seule écriture par pixel
+const pack = c => ((235 << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
+const PACK = CLASSES.map(c => [pack(c[1]), pack(c[2])]);
 
 // Tuile brute : gris = (dBZ + 32) × 2. La neige est repérée en comparant
 // deux tuiles colorées, avec et sans l'option neige du serveur.
 async function paint(canvas, path, c) {
   const smooth = $("smooth").checked ? 1 : 0;
   const url = (scheme, snow) => `${host}${path}/256/${c.z}/${c.x}/${c.y}/${scheme}/${smooth}_${snow}.png`;
-  const source = await load(url(255, 0));
-  const raw = new ImageData(new Uint8ClampedArray(source.data), 256, 256);
-  const p = raw.data, min = $("noise").checked ? 0.2 : 0.1;
-  // Les tuiles neige ne sont demandées que s'il y a un écho à colorer
-  let echo = false;
-  for (let i = 0; i < p.length && !echo; i += 4) echo = p[i + 3] > 0 && p[i] > 60;
-  let rain, snowy;
-  if (echo && $("snow").checked) [rain, snowy] = await Promise.all([load(url(2, 0)), load(url(2, 1))]);
-  for (let i = 0; i < p.length; i += 4) {
-    const dbz = p[i] / 2 - 32;
-    const r = p[i + 3] ? Math.pow(Math.pow(10, dbz / 10) / 200, 1 / 1.6) : 0;
-    if (r < min) { p[i + 3] = 0; continue; }
-    const isSnow = snowy && [0, 1, 2].some(k => Math.abs(rain.data[i + k] - snowy.data[i + k]) > 8);
+  const g = await gray(url(255, 0));
+  const min = $("noise").checked ? 0.2 : 0.1;
+  // table de correspondance valeur brute -> classe (-1 = transparent)
+  const lut = new Int8Array(256).fill(-1);
+  for (let v = 1; v < 256; v++) {
+    const r = Math.pow(Math.pow(10, (v / 2 - 32) / 10) / 200, 1 / 1.6);
+    if (r < min) continue;
     let k = CLASSES.length - 1;
     while (k > 0 && r < CLASSES[k][0]) k--;
-    const col = CLASSES[k][isSnow ? 2 : 1];
-    p[i] = col[0]; p[i+1] = col[1]; p[i+2] = col[2]; p[i+3] = 235;
+    lut[v] = k;
   }
-  canvas.getContext("2d").putImageData(raw, 0, 0);
+  let echo = false;
+  for (let j = 0; j < 65536 && !echo; j++) echo = lut[g[j]] >= 0;
+  if (!echo) return;                    // tuile vide : aucune requête neige, aucun calcul
+  let rain, snowy;
+  if ($("snow").checked) [rain, snowy] = await Promise.all([withRetry(url(2, 0)), withRetry(url(2, 1))]);
+  const out = new ImageData(256, 256), o = new Uint32Array(out.data.buffer);
+  for (let j = 0, i = 0; j < 65536; j++, i += 4) {
+    const k = lut[g[j]];
+    if (k < 0) continue;
+    let s = 0;
+    if (snowy) {
+      const a = rain.data, b = snowy.data;
+      s = (Math.abs(a[i] - b[i]) > 8 || Math.abs(a[i + 1] - b[i + 1]) > 8 || Math.abs(a[i + 2] - b[i + 2]) > 8) ? 1 : 0;
+    }
+    o[j] = PACK[k][s];
+  }
+  canvas.getContext("2d").putImageData(out, 0, 0);
 }
 
 const Radar = L.GridLayer.extend({
@@ -256,7 +286,8 @@ function layer(f) {
   if (!layers.has(f.path)) {
     const l = new Radar({path: f.path, maxNativeZoom: small ? 9 : 10, maxZoom: 13, className: "radar",
       zIndex: 1, updateWhenZooming: false, keepBuffer: 1}).addTo(map);
-    l.getContainer().style.opacity = 0;
+    const st = l.getContainer().style;
+    st.opacity = 0; st.visibility = "hidden"; l._o = 0;
     layers.set(f.path, l);
   }
   return layers.get(f.path);
@@ -315,13 +346,21 @@ async function loadStrikes() {
 // pos est un nombre à virgule : 3,4 = fondu à 40 % entre les images 3 et 4
 function render() {
   if (!frames.length) return;
-  const i = Math.floor(pos), t = pos - i, a = frames[i], b = frames[Math.min(i + 1, frames.length - 1)];
-  layer(a); layer(b);
+  const i = Math.floor(pos), a = frames[i], b = frames[Math.min(i + 1, frames.length - 1)];
+  layer(a);
+  // si l'image suivante charge encore, on reste sur l'image courante (pas de trou)
+  const t = layer(b).isLoading() ? 0 : pos - i, op = opacity();
   layers.forEach((l, path) => {
     let o = 0;
     if (path === a.path) o = a === b ? 1 : 1 - t * t;
     else if (path === b.path) o = 1 - (1 - t) * (1 - t);
-    l.getContainer().style.opacity = o * opacity();
+    o *= op;
+    if (l._o !== o) {
+      l._o = o;
+      const st = l.getContainer().style;
+      st.opacity = o;
+      st.visibility = o > 0.001 ? "visible" : "hidden";
+    }
   });
   drawStrikes();
   $("timeline").value = pos;
@@ -352,8 +391,11 @@ function tick(now) {
     hold -= dt;
     if (hold <= 0) pos = 0;
   } else {
-    pos += dt / +$("speed").value;
-    if (pos >= end) { pos = end; hold = 1600; }
+    const nxt = layers.get(frames[Math.min(Math.floor(pos) + 1, end)].path);
+    if (!nxt || !nxt.isLoading()) {      // sinon on patiente sur l'image courante
+      pos += dt / +$("speed").value;
+      if (pos >= end) { pos = end; hold = 1600; }
+    }
   }
   render();
 }
@@ -403,7 +445,6 @@ $("play").onclick = () => playing ? stop() : play();
 $("now").onclick = () => { stop(); goTo(frames.length - 1); };
 $("timeline").oninput = e => { stop(); goTo(+e.target.value); };
 $("timeline").onchange = e => goTo(Math.round(+e.target.value));
-map.on("moveend", () => { if (playing) waiting = true; });
 document.addEventListener("visibilitychange", () => { last = performance.now(); if (!document.hidden) refresh(); });
 function panel(open) {
   $("opts").hidden = !open;
