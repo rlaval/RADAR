@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>Radar pluie Aveyron</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none}
+body{font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;color:#eef3fb;background:#0b1220;user-select:none;-webkit-user-select:none}
+#map{position:fixed;inset:0;background:#f2f3f5}
+.radar{will-change:opacity}
+.panel{position:fixed;z-index:1000;background:rgba(14,23,40,.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(140,170,220,.22);box-shadow:0 10px 32px #0006}
+#top{top:calc(10px + env(safe-area-inset-top));left:10px;border-radius:99px;padding:8px 16px;font-size:12px}
+#top b{display:block;font-size:14px}
+#status{color:#7ee2a8}
+#status.warn{color:#ffb0b0}
+#gear{position:fixed;z-index:1001;top:calc(10px + env(safe-area-inset-top));right:10px;width:48px;height:48px;border-radius:50%;font-size:22px;padding:0;background:rgba(14,23,40,.9)}
+#opts{top:calc(68px + env(safe-area-inset-top));right:10px;width:290px;max-height:calc(100% - 260px);overflow:auto;border-radius:18px;padding:6px 16px 16px;font-size:14px}
+#opts label{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px}
+#opts label.col{display:block;margin-top:8px}
+#opts label:not(.col){flex-direction:row-reverse}
+#opts input[type=checkbox]{width:22px;height:22px;accent-color:#4fb3ff}
+select{width:100%;margin-top:4px;background:#1b2942;color:#eef3fb;border:1px solid #2b3b59;border-radius:10px;padding:10px;font-size:16px}
+#bar{left:10px;right:10px;bottom:calc(20px + env(safe-area-inset-bottom));max-width:720px;margin:auto;border-radius:22px;padding:12px 16px}
+.row{display:flex;gap:14px;align-items:center}
+button{font:inherit;cursor:pointer;background:#1b2942;color:#eef3fb;border:1px solid #2b3b59;border-radius:12px;padding:10px 14px;touch-action:manipulation}
+button:active{transform:scale(.94)}
+#play{flex:none;width:58px;height:58px;border-radius:50%;border:0;padding:0;font-size:22px;color:#04121f;background:linear-gradient(135deg,#7fd4ff,#3d8bff);box-shadow:0 0 22px #3d8bff88}
+#mid{flex:1;min-width:0}
+#head{display:flex;align-items:baseline;gap:8px}
+#time{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums}
+#ago{font-size:12px;color:#9fb2d1;margin-right:auto}
+#now{padding:5px 12px;font-size:13px}
+input[type=range]{width:100%;accent-color:#4fb3ff}
+#timeline{-webkit-appearance:none;appearance:none;height:30px;margin:0;background:transparent;touch-action:none}
+#timeline::-webkit-slider-runnable-track{height:6px;border-radius:6px;background:linear-gradient(90deg,#4fb3ff var(--p,0%),#2b3b59 var(--p,0%))}
+#timeline::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-8px;border-radius:50%;background:#fff;box-shadow:0 0 0 5px #4fb3ff55}
+.legend{display:flex;align-items:center;gap:3px;margin-top:6px;font-size:10px}
+.legend .t{width:34px;color:#9fb2d1}
+.legend div.c{flex:1;text-align:center}
+.legend i{display:block;height:7px;border-radius:4px;margin-bottom:2px}
+.legend .u{width:30px;text-align:right;color:#9fb2d1}
+[hidden]{display:none!important}
+#opts{background:#0e1728}
+.leaflet-control-attribution{font-size:9px}
+@media(max-width:600px){
+ .leaflet-control-zoom{display:none}
+ #opts{left:10px;right:10px;width:auto;top:auto;bottom:calc(10px + env(safe-area-inset-bottom));z-index:1002;max-height:70%}
+ #bar{padding:10px 12px;bottom:calc(30px + env(safe-area-inset-bottom))}
+ .legend{font-size:9px}
+}
+/* barre compacte */
+#top{padding:5px 12px;font-size:11px}
+#top b{font-size:13px}
+#zap{color:#ffd84d}
+#bar{left:8px;right:8px;bottom:calc(18px + env(safe-area-inset-bottom));max-width:480px;margin:0;border-radius:16px;padding:7px 10px 6px}
+.row{gap:10px}
+#play{width:44px;height:44px;font-size:17px;box-shadow:none}
+#time{font-size:19px}
+#ago{font-size:11px}
+#now{padding:2px 10px;font-size:12px;border-radius:8px}
+#timeline{height:24px;display:block}
+.legend{margin-top:5px;gap:1px;font-size:9px;line-height:1.1}
+.legend .t{width:14px}
+.legend i{height:5px;border-radius:0;margin-bottom:1px}
+.legend .u{width:28px}
+#snowLegend{margin-top:2px}
+#snowLegend div.c{font-size:0}
+#snowLegend i{margin:0}
+.bolt{font-size:19px;line-height:20px;text-align:center;filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)}
+.leaflet-control-attribution{font-size:8px}
+@media(max-width:600px){#bar{right:8px;max-width:none;padding:7px 10px 6px;bottom:calc(16px + env(safe-area-inset-bottom))}}
+</style>
+</head>
+<body>
+<div id="map" aria-label="Radar des précipitations en Aveyron"></div>
+<div class="panel" id="top"><b>Radar Aveyron</b><span id="status" role="status">Chargement…</span><span id="zap" hidden></span></div>
+<button id="gear" aria-label="Options" aria-expanded="false">⚙️</button>
+<div class="panel" id="opts" hidden>
+  <label><input type="checkbox" id="bolts" checked> ⚡ Impacts de foudre</label>
+  <label><input type="checkbox" id="snow" checked> ❄️ Distinguer la neige</label>
+  <label><input type="checkbox" id="smooth"> Lisser l'image</label>
+  <label><input type="checkbox" id="noise" checked> Masquer les échos très faibles</label>
+  <label><input type="checkbox" id="borders" checked> Contours des cantons</label>
+  <label><input type="checkbox" id="towns"> Noms des villes (principales)</label>
+  <label class="col">Fond de carte<select id="base">
+    <option value="gris" selected>Gris clair (communes)</option>
+    <option value="dark">Sombre (communes)</option>
+    <option value="white">Fond blanc</option>
+    <option value="osm">Plan OSM</option>
+    <option value="sat">Vue satellite</option>
+    <option value="topo">Relief</option>
+  </select></label>
+  <label class="col">Opacité du radar<input type="range" id="opacity" min="20" max="100" value="90"></label>
+  <label class="col">Vitesse de l'animation<select id="speed"><option value="900">Lente</option><option value="550" selected>Normale</option><option value="280">Rapide</option></select></label>
+  <button id="locate">📍 Me localiser</button> <button id="full">⛶ Plein écran</button> <button id="close">Fermer</button>
+</div>
+<div class="panel" id="bar">
+  <div class="row">
+    <button id="play" aria-label="Lire ou mettre en pause">▶</button>
+    <div id="mid">
+      <div id="head"><span id="time">--:--</span><span id="ago"></span><button id="now">Direct</button></div>
+      <input id="timeline" type="range" min="0" max="0" step="0.01" value="0" aria-label="Chronologie">
+    </div>
+  </div>
+  <div class="legend" id="rain"></div>
+  <div class="legend" id="snowLegend"></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(() => {
+"use strict";
+const API = "https://api.librewxr.net";
+const $ = id => document.getElementById(id);
+
+// [seuil mm/h, couleur pluie, couleur neige]
+const CLASSES = [
+  [0.1,[120,200,255],[245,215,250]], [0.5,[70,165,250],[235,180,240]], [1,[35,125,240],[220,140,230]],
+  [2.5,[25,80,215],[195,100,215]], [5,[40,185,80],[170,70,195]], [10,[250,225,40],[140,45,170]],
+  [20,[250,140,25],[110,25,140]], [40,[230,35,50],[85,10,115]], [70,[200,30,200],[60,0,90]]
+];
+const TOWNS = [["Rodez",44.350,2.575],["Millau",44.099,3.078],["Villefranche",44.352,2.038],
+  ["Decazeville",44.560,2.252],["Espalion",44.522,2.763],["Saint-Affrique",43.958,2.886],
+  ["Laguiole",44.684,2.846],["Sévérac",44.322,3.072],["Baraqueville",44.277,2.433],["Réquista",44.035,2.536]];
+
+for (const [id, title, col] of [["rain","💧",1],["snowLegend","❄️",2]]) {
+  $(id).innerHTML = `<span class="t">${title}</span>` + CLASSES.map(c =>
+    `<div class="c"><i style="background:rgb(${c[col]})"></i>${c[0].toLocaleString("fr-FR")}</div>`).join("") + `<span class="u">mm/h</span>`;
+}
+
+const map = L.map("map", {minZoom: 6, maxZoom: 13, zoomSnap: .5, fadeAnimation: false}).setView([44.31, 2.65], 8.5);
+// le département entier reste visible au-dessus de la barre
+const fit = () => map.fitBounds([[43.69, 1.84], [44.94, 3.45]],
+  {paddingTopLeft: [8, 56], paddingBottomRight: [8, $("bar").offsetHeight + 28]});
+
+// zIndex 0 : les fonds restent toujours sous le radar (zIndex 1), même après un changement de fond
+const tiles = (url, attribution, maxNativeZoom = 19) =>
+  L.tileLayer(url, {attribution, maxNativeZoom, maxZoom: 13, zIndex: 0});
+const osm = tiles("https://tile.openstreetmap.org/{z}/{x}/{y}.png", "© OpenStreetMap");
+const carto = (style, pane) => L.tileLayer(
+  `https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`,
+  {attribution: "© OpenStreetMap © CARTO", subdomains: "abcd", maxZoom: 13, maxNativeZoom: 20, zIndex: 0, pane});
+
+map.createPane("lines").style.zIndex = 450;
+map.createPane("depts").style.zIndex = 455;
+// étiquettes des communes : au-dessus du radar, sous la foudre
+map.createPane("labels").style.zIndex = 630;
+map.getPane("labels").style.pointerEvents = "none";
+
+const BASES = {
+  gris: L.layerGroup([carto("light_nolabels"), carto("light_only_labels", "labels")]),
+  dark: L.layerGroup([carto("dark_nolabels"), carto("dark_only_labels", "labels")]),
+  white: L.layerGroup(),
+  osm,
+  sat: tiles("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "Imagerie © Esri"),
+  topo: tiles("https://tile.opentopomap.org/{z}/{x}/{y}.png", "© OpenTopoMap (CC-BY-SA) © OpenStreetMap", 17)
+};
+let base = BASES.gris.addTo(map);
+map.attributionControl.addAttribution('Radar <a href="https://librewxr.net">LibreWXR</a> / EUMETNET OPERA');
+map.attributionControl.setPrefix(false);
+
+fetch("https://raw.githubusercontent.com/gregoiredavid/france-geojson/master/departements-avec-outre-mer.geojson")
+  .then(r => r.json())
+  .then(g => L.geoJSON(g, {pane: "depts", interactive: false, style: f => f.properties.code === "12"
+    ? {color: "#111827", weight: 2.6, fillOpacity: 0}
+    : {color: "#8b95a7", weight: 1, fillOpacity: 0}}).addTo(map))
+  .catch(() => {});
+let borders = null;
+fetch("https://raw.githubusercontent.com/gregoiredavid/france-geojson/master/cantons-avec-outre-mer.geojson")
+  .then(r => r.json())
+  .then(g => {
+    borders = L.geoJSON(g.features.filter(f => String(f.properties.code).startsWith("12")),
+      {pane: "lines", interactive: false, style: {color: "#b8c0cc", weight: .6, fillOpacity: 0}});
+    if ($("borders").checked) borders.addTo(map);
+  }).catch(() => {});
+const MAIN = ["Rodez", "Millau", "Villefranche", "Saint-Affrique", "Decazeville"];
+const towns = L.layerGroup(), extra = L.layerGroup();
+TOWNS.forEach(([n, a, o]) =>
+  L.circleMarker([a, o], {radius: 3, color: "#0b1220", fillOpacity: 1, interactive: false})
+    .bindTooltip(n, {permanent: true, direction: "right"}).addTo(MAIN.includes(n) ? towns : extra));
+function labels() {
+  const on = $("towns").checked;
+  on ? towns.addTo(map) : towns.remove();
+  on && (map.getZoom() >= 10 || innerWidth > 700) ? extra.addTo(map) : extra.remove();
+}
+map.on("zoomend", labels);
+labels();
+
+const cache = new Map();
+function load(url) {
+  if (!cache.has(url)) {
+    const p = fetchTile(url).catch(() => new Promise(r => setTimeout(r, 1500)).then(() => fetchTile(url)));
+    p.catch(() => cache.delete(url));
+    cache.set(url, p);
+    if (cache.size > 700) cache.delete(cache.keys().next().value);
+  }
+  return cache.get(url);
+}
+function fetchTile(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image(); img.crossOrigin = "anonymous";
+    img.onload = () => {
+      const c = document.createElement("canvas"); c.width = c.height = 256;
+      const ctx = c.getContext("2d", {willReadFrequently: true});
+      ctx.drawImage(img, 0, 0, 256, 256);
+      resolve(ctx.getImageData(0, 0, 256, 256));
+    };
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+
+// Tuile brute : gris = (dBZ + 32) × 2. La neige est repérée en comparant
+// deux tuiles colorées, avec et sans l'option neige du serveur.
+async function paint(canvas, path, c) {
+  const smooth = $("smooth").checked ? 1 : 0;
+  const url = (scheme, snow) => `${host}${path}/256/${c.z}/${c.x}/${c.y}/${scheme}/${smooth}_${snow}.png`;
+  const source = await load(url(255, 0));
+  const raw = new ImageData(new Uint8ClampedArray(source.data), 256, 256);
+  const p = raw.data, min = $("noise").checked ? 0.2 : 0.1;
+  // Les tuiles neige ne sont demandées que s'il y a un écho à colorer
+  let echo = false;
+  for (let i = 0; i < p.length && !echo; i += 4) echo = p[i + 3] > 0 && p[i] > 60;
+  let rain, snowy;
+  if (echo && $("snow").checked) [rain, snowy] = await Promise.all([load(url(2, 0)), load(url(2, 1))]);
+  for (let i = 0; i < p.length; i += 4) {
+    const dbz = p[i] / 2 - 32;
+    const r = p[i + 3] ? Math.pow(Math.pow(10, dbz / 10) / 200, 1 / 1.6) : 0;
+    if (r < min) { p[i + 3] = 0; continue; }
+    const isSnow = snowy && [0, 1, 2].some(k => Math.abs(rain.data[i + k] - snowy.data[i + k]) > 8);
+    let k = CLASSES.length - 1;
+    while (k > 0 && r < CLASSES[k][0]) k--;
+    const col = CLASSES[k][isSnow ? 2 : 1];
+    p[i] = col[0]; p[i+1] = col[1]; p[i+2] = col[2]; p[i+3] = 235;
+  }
+  canvas.getContext("2d").putImageData(raw, 0, 0);
+}
+
+const Radar = L.GridLayer.extend({
+  createTile(c, done) {
+    const tile = document.createElement("canvas"); tile.width = tile.height = 256;
+    paint(tile, this.options.path, c).then(() => done(null, tile), e => done(e, tile));
+    return tile;
+  }
+});
+
+let host = "", frames = [], pos = 0, playing = false, waiting = false, last = 0, hold = 0, shown = "";
+const layers = new Map();
+const opacity = () => $("opacity").value / 100;
+const small = matchMedia("(max-width:600px)").matches;
+
+function layer(f) {
+  if (!layers.has(f.path)) {
+    const l = new Radar({path: f.path, maxNativeZoom: small ? 9 : 10, maxZoom: 13, className: "radar",
+      zIndex: 1, updateWhenZooming: false, keepBuffer: 1}).addTo(map);
+    l.getContainer().style.opacity = 0;
+    layers.set(f.path, l);
+  }
+  return layers.get(f.path);
+}
+const preload = () => frames.forEach(layer);
+const loaded = () => frames.filter(f => layers.has(f.path) && !layers.get(f.path).isLoading()).length;
+
+// Impacts de foudre (détection par satellite, via LibreWXR)
+map.createPane("bolts").style.zIndex = 640;
+const dots = L.canvas({pane: "bolts"}), strikesLayer = L.layerGroup().addTo(map);
+let strikes = [], drawn = -1;
+const icon = L.divIcon({className: "bolt", html: "⚡", iconSize: [20, 20]});
+
+function drawStrikes(force) {
+  const i = Math.round(pos);
+  if (i === drawn && !force) return;
+  drawn = i;
+  strikesLayer.clearLayers();
+  if (!$("bolts").checked || !frames[i]) return;
+  const t = frames[i].time, end = i === frames.length - 1 ? Infinity : t;
+  let n = 0;
+  for (const s of strikes) {
+    if (s.t > end || s.t <= t - 1200) continue;
+    if (s.t > t - 600 && n++ < 250) L.marker(s.ll, {icon, pane: "bolts", interactive: false}).addTo(strikesLayer);
+    else L.circleMarker(s.ll, {renderer: dots, radius: 3, color: "#7a3d00", weight: 1,
+      fillColor: "#ffb000", fillOpacity: .8, interactive: false}).addTo(strikesLayer);
+  }
+}
+
+async function loadStrikes() {
+  const zap = $("zap");
+  zap.hidden = !$("bolts").checked;
+  if (zap.hidden) return drawStrikes(true);
+  try {
+    const [r, health] = await Promise.all([
+      fetch(API + "/v2/lightning?bbox=0,42.8,5.3,45.9&minutes=120&limit=3000", {cache: "no-store"}),
+      fetch(API + "/health").then(h => h.json()).catch(() => null)
+    ]);
+    if (!r.ok) throw Error(r.status);
+    strikes = (await r.json()).features.map(f => ({
+      t: Date.parse(f.properties.utc) / 1000,
+      ll: [f.geometry.coordinates[1], f.geometry.coordinates[0]]
+    }));
+    const sats = health && health.lightning && health.lightning.satellites;
+    const recent = strikes.filter(s => s.t > Date.now() / 1000 - 1800).length;
+    zap.textContent = sats && (!sats.meteosat12 || sats.meteosat12.stale)
+      ? " · ⚡ foudre Europe non fournie"
+      : ` · ⚡ ${recent} en 30 min`;
+  } catch {
+    strikes = [];
+    zap.textContent = " · ⚡ foudre indisponible";
+  }
+  drawStrikes(true);
+}
+
+// pos est un nombre à virgule : 3,4 = fondu à 40 % entre les images 3 et 4
+function render() {
+  if (!frames.length) return;
+  const i = Math.floor(pos), t = pos - i, a = frames[i], b = frames[Math.min(i + 1, frames.length - 1)];
+  layer(a); layer(b);
+  layers.forEach((l, path) => {
+    let o = 0;
+    if (path === a.path) o = a === b ? 1 : 1 - t * t;
+    else if (path === b.path) o = 1 - (1 - t) * (1 - t);
+    l.getContainer().style.opacity = o * opacity();
+  });
+  drawStrikes();
+  $("timeline").value = pos;
+  $("timeline").style.setProperty("--p", (frames.length > 1 ? pos / (frames.length - 1) * 100 : 100) + "%");
+  const f = frames[Math.round(pos)];
+  const age = Math.max(0, Math.round((Date.now() / 1000 - f.time) / 60));
+  const text = new Date(f.time * 1000).toLocaleTimeString("fr-FR",
+    {hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris"});
+  if (text + age !== shown) {
+    shown = text + age;
+    $("time").textContent = text;
+    $("ago").textContent = `il y a ${age} min`;
+  }
+}
+
+function tick(now) {
+  if (!playing) return;
+  requestAnimationFrame(tick);
+  const dt = Math.min(now - last, 80), end = frames.length - 1;
+  last = now;
+  if (waiting) {
+    const n = loaded();
+    $("ago").textContent = `chargement ${n}/${frames.length}`;
+    if (n < frames.length) return;
+    waiting = false; shown = "";
+  }
+  if (hold > 0) {                       // pause sur l'image la plus récente
+    hold -= dt;
+    if (hold <= 0) pos = 0;
+  } else {
+    pos += dt / +$("speed").value;
+    if (pos >= end) { pos = end; hold = 1600; }
+  }
+  render();
+}
+
+function play() {
+  if (playing || frames.length < 2) return;
+  preload();
+  playing = waiting = true; hold = 0; last = performance.now();
+  $("play").textContent = "⏸";
+  requestAnimationFrame(tick);
+}
+function stop() { playing = false; $("play").textContent = "▶"; }
+function goTo(i) { pos = Math.max(0, Math.min(i, frames.length - 1)); shown = ""; render(); }
+
+function redraw() {
+  layers.forEach(l => l.remove());
+  layers.clear();
+  if (playing) { preload(); waiting = true; }
+  render();
+}
+
+async function refresh() {
+  try {
+    const r = await fetch(API + "/public/weather-maps.json", {cache: "no-store"});
+    if (!r.ok) throw Error(r.status);
+    const m = await r.json(), past = m.radar.past || [];
+    if (!past.length) throw Error("vide");
+    const first = !frames.length;
+    const atEnd = pos >= frames.length - 1.01;
+    const time = frames[Math.round(pos)] && frames[Math.round(pos)].time;
+    host = m.host; frames = past;
+    layers.forEach((l, path) => { if (!frames.some(f => f.path === path)) { l.remove(); layers.delete(path); } });
+    $("timeline").max = frames.length - 1;
+    goTo(first || atEnd ? frames.length - 1 : Math.max(0, frames.findIndex(f => f.time === time)));
+    if (playing) preload();
+    if (first && !matchMedia("(prefers-reduced-motion:reduce)").matches) play();
+    const age = Math.round((Date.now() / 1000 - past.at(-1).time) / 60);
+    $("status").textContent = age > 30 ? `⚠️ Radar en retard de ${age} min` : `● Direct · image d'il y a ${Math.max(0, age)} min`;
+    $("status").className = age > 30 ? "warn" : "";
+  } catch {
+    $("status").textContent = "⚠️ Radar indisponible";
+    $("status").className = "warn";
+  }
+}
+
+$("play").onclick = () => playing ? stop() : play();
+$("now").onclick = () => { stop(); goTo(frames.length - 1); };
+$("timeline").oninput = e => { stop(); goTo(+e.target.value); };
+$("timeline").onchange = e => goTo(Math.round(+e.target.value));
+map.on("moveend", () => { if (playing) waiting = true; });
+document.addEventListener("visibilitychange", () => { last = performance.now(); if (!document.hidden) refresh(); });
+function panel(open) {
+  $("opts").hidden = !open;
+  $("gear").setAttribute("aria-expanded", open);
+}
+$("gear").onclick = () => panel($("opts").hidden);
+$("close").onclick = () => panel(false);
+map.on("click", () => panel(false));
+if (!document.documentElement.requestFullscreen) $("full").hidden = true;
+$("snow").onchange = () => { $("snowLegend").hidden = !$("snow").checked; redraw(); };
+$("smooth").onchange = $("noise").onchange = redraw;
+$("bolts").onchange = loadStrikes;
+$("opacity").oninput = render;
+$("borders").onchange = () => borders && ($("borders").checked ? borders.addTo(map) : borders.remove());
+$("towns").onchange = labels;
+$("base").onchange = () => {
+  base.remove();
+  base = BASES[$("base").value].addTo(map);
+};
+$("locate").onclick = () => map.locate({setView: true, maxZoom: 11});
+let me = null;
+map.on("locationfound", e => { if (me) me.remove(); me = L.circleMarker(e.latlng, {radius: 7}).addTo(map); });
+map.on("locationerror", () => $("status").textContent = "Position indisponible");
+$("full").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+
+fit();
+refresh().then(loadStrikes);
+setInterval(() => refresh().then(loadStrikes), 2 * 60000);
+})();
+</script>
+</body>
+</html>
